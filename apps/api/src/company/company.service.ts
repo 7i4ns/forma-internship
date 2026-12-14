@@ -1,7 +1,7 @@
 import { Inject, Optional } from '@nestjs/common';
 import { AiCacheService } from '../ai-agent/infrastructure/ai-cache.service';
 import { BadRequestException, ConflictException, Injectable, OnModuleDestroy } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { CompanyDto, UpdateCompanyDto } from './company.dto';
 import { dbError, filterValues, pagination, sorting, requireRow, searchPattern } from '../shared/validation';
 const fields = ['external_id','name','level','country','city','founded_year','supplying_since','annual_revenue','employees'] as const;
@@ -42,6 +42,16 @@ export class CompanyService implements OnModuleDestroy {
     if((await this.pool.query('SELECT 1 FROM relationships WHERE parent_company_id=$1 OR child_company_id=$1 LIMIT 1',[id])).rowCount)throw new ConflictException({code:'RELATED_RECORDS',message:'该公司仍有关联关系，请先处理关联关系后再删除'});
     return {id};
   }
+  async validateBatchUpdate(ids:string[],body:UpdateCompanyDto,executor:Pool|PoolClient=this.pool,lock=false){
+    const unique=[...new Set(ids)];
+    if(!unique.length||unique.length>100)throw new BadRequestException({code:'INVALID_BATCH',message:'批量更新公司数量必须为1至100家'});
+    if(body.external_id!==undefined)throw new BadRequestException({code:'BATCH_EXTERNAL_ID_FORBIDDEN',message:'批量更新不能统一修改外部编号'});
+    const entries=Object.entries(body).filter(([key,value])=>fields.includes(key as typeof fields[number])&&value!==undefined);
+    if(!entries.length)throw new BadRequestException({code:'EMPTY_UPDATE',message:'请至少修改一个字段'});
+    const existing=await executor.query(`SELECT id FROM companies WHERE id=ANY($1::uuid[])${lock?' FOR UPDATE':''}`,[unique]);
+    if(existing.rowCount!==unique.length)throw new BadRequestException({code:'STALE_SELECTION',message:'部分公司已不存在，请刷新后重试；本次未更新任何公司'});
+    return {ids:unique,entries};
+  }
   async create(body: CompanyDto) {
     await this.validateCreate(body);
     try { const row = requireRow((await this.pool.query(`INSERT INTO companies(${fields.join(',')}) VALUES(${fields.map((_,i) => '$'+(i+1)).join(',')}) RETURNING ${select}`, fields.map(key => body[key] ?? null))).rows); await this.aiCache?.invalidateCompanies(); return row; }
@@ -51,6 +61,13 @@ export class CompanyService implements OnModuleDestroy {
     const entries=await this.validateUpdate(id,body);
     try { const row = requireRow((await this.pool.query(`UPDATE companies SET ${entries.map(([key],i) => `${key}=$${i+2}`).join(',')}, updated_at=now() WHERE id=$1 RETURNING ${select}`, [id, ...entries.map(([,v]) => v)])).rows); await this.aiCache?.invalidateCompanies(); return row; }
     catch (e) { dbError(e); }
+  }
+  async batchUpdate(ids:string[],body:UpdateCompanyDto){
+    const client=await this.pool.connect();
+    try{await client.query('BEGIN');const checked=await this.validateBatchUpdate(ids,body,client,true);
+      const rows=(await client.query(`UPDATE companies SET ${checked.entries.map(([key],i)=>`${key}=$${i+2}`).join(',')},updated_at=now() WHERE id=ANY($1::uuid[]) RETURNING ${select}`,[checked.ids,...checked.entries.map(([,value])=>value)])).rows;
+      await client.query('COMMIT');await this.aiCache?.invalidateCompanies();return{updated:rows.length,items:rows};
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
   async remove(id: string) {
     await this.validateRemove(id);

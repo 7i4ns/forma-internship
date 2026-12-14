@@ -23,4 +23,9 @@ export class WritePreviewService {
   const items:WritePreviewItem[]=records.map(record=>({id:String(record.id),label:String(record.name??record.email??record.id),fields:this.values(entity,record)}));
   return{title,action:'batch-delete',entityType:entity,riskLevel:'high',summary:`确认后将批量删除 ${records.length} 位用户。`,riskMessages:['批量删除属于高风险操作，请逐项核对姓名与角色。','本次操作将复用现有多选删除逻辑，并在执行前保存全部用户快照。'],fields:[],items};
  }
+ batchUpdate(entity:EntityType,title:string,records:RecordValue[],changes:RecordValue):WriteToolPreviewDetails{
+  const items:WritePreviewItem[]=records.map(record=>({id:String(record.id),label:String(record.name??record.email??record.id),fields:definitions[entity].map(({key,label})=>{const before=record[key]??null,after=changes[key]===undefined?before:changes[key]??null;return{key,label,before,after,changed:!same(before,after)};})}));
+  const highRisk=entity==='user';
+  return{title,action:'batch-update',entityType:entity,riskLevel:highRisk?'high':'medium',summary:`确认后将批量更新 ${records.length} ${entity==='user'?'位用户':'家公司'}。`,riskMessages:[highRisk?'批量调整账号角色属于高风险权限操作，需要两级人工审批。':'批量更新会以同一组目标字段覆盖所选公司，请逐项核对。','执行前会保存全部原始记录快照，任一校验失败都不会执行本批次。'],fields:[],items};
+ }
 }

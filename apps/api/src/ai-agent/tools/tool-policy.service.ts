@@ -11,6 +11,7 @@ export class ToolPolicyService {
   const grants=this.grants(ctx.userId);if(grants.includes('!'+permission))return false;
   if(permission==='users:read')return true;
   if(permission==='companies:read'||permission==='dashboard:read')return !!process.env.AI_BUSINESS_TENANT_ID&&ctx.tenantId===process.env.AI_BUSINESS_TENANT_ID;
+  if(permission==='companies:write')return !!process.env.AI_BUSINESS_TENANT_ID&&ctx.tenantId===process.env.AI_BUSINESS_TENANT_ID&&grants.includes(permission);
   return grants.includes(permission);
  }
  require(ctx:ToolContext,permission:string){if(!this.allowed(ctx,permission))throw new ForbiddenException({code:'TOOL_FORBIDDEN',message:'你没有执行该业务查询的权限，或该数据集不属于当前租户'});}

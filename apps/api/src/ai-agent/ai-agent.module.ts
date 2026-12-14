@@ -23,11 +23,17 @@ import { WriteToolsController } from './http/write-tools.controller';
 import { WritePrevalidationService } from './write-tools/write-prevalidation.service';
 import { WriteExecutionGateService } from './write-tools/write-execution-gate.service';
 import { WriteToolRegistryService } from './write-tools/write-tool-registry.service';
-import { UserCreateTool, UserUpdateTool, UserDeleteTool, UserBatchDeleteTool } from './write-tools/user-write-tools';
-import { CompanyCreateTool, CompanyUpdateTool, CompanyDeleteTool } from './write-tools/company-write-tools';
+import { UserCreateTool, UserUpdateTool, UserDeleteTool, UserBatchDeleteTool, UserBatchUpdateTool } from './write-tools/user-write-tools';
+import { CompanyCreateTool, CompanyUpdateTool, CompanyDeleteTool, CompanyBatchUpdateTool } from './write-tools/company-write-tools';
 import { ToolCommandService } from './tools/tool-command.service';
 import { WritePreviewService } from './write-tools/write-preview.service';
 import { ApprovalPayloadCipherService } from './write-tools/approval-payload-cipher.service';
 import { WriteCommandService } from './write-tools/write-command.service';
-@Module({imports:[UserModule,AiCacheModule,DashboardModule,CompanyModule,DiscoveryModule],controllers:[ChatController,AiSessionController,AiMemoryController,AiTaskController,AiAuditController,AiToolsController,ToolExecutionController,WriteToolsController],providers:[ChatService,ModelGateway,AiDatabase,AiScopeService,AiCoreService,AiBusinessToolsService,ToolRegistryService,ToolPolicyService,ToolSettingsService,ToolAuditService,ToolCommandService,UserQueryTool,CompanyQueryTool,DashboardMetricsTool,CompanyAnalysisTool,WritePrevalidationService,WritePreviewService,ApprovalPayloadCipherService,WriteCommandService,WriteExecutionGateService,WriteToolRegistryService,UserCreateTool,UserUpdateTool,UserDeleteTool,UserBatchDeleteTool,CompanyCreateTool,CompanyUpdateTool,CompanyDeleteTool]})
+import { TaskEngineController } from './http/task-engine.controller';
+import { TaskTemplateService } from './task-engine/task-template.service';
+import { TaskNodesService } from './task-engine/task-nodes.service';
+import { TaskEngineService } from './task-engine/task-engine.service';
+import { MemoryPreferenceService } from './application/memory-preference.service';
+import { MemoryPreferenceController } from './http/memory-preference.controller';
+@Module({imports:[UserModule,AiCacheModule,DashboardModule,CompanyModule,DiscoveryModule],controllers:[ChatController,AiSessionController,AiMemoryController,AiTaskController,AiAuditController,AiToolsController,ToolExecutionController,WriteToolsController,TaskEngineController,MemoryPreferenceController],providers:[ChatService,ModelGateway,AiDatabase,AiScopeService,AiCoreService,AiBusinessToolsService,MemoryPreferenceService,ToolRegistryService,ToolPolicyService,ToolSettingsService,ToolAuditService,ToolCommandService,UserQueryTool,CompanyQueryTool,DashboardMetricsTool,CompanyAnalysisTool,WritePrevalidationService,WritePreviewService,ApprovalPayloadCipherService,WriteCommandService,WriteExecutionGateService,WriteToolRegistryService,UserCreateTool,UserUpdateTool,UserDeleteTool,UserBatchDeleteTool,UserBatchUpdateTool,CompanyCreateTool,CompanyUpdateTool,CompanyDeleteTool,CompanyBatchUpdateTool,TaskTemplateService,TaskNodesService,TaskEngineService]})
 export class AiAgentModule {}

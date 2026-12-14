@@ -4,9 +4,10 @@ import { BadRequestException, ConflictException, Inject, Injectable, Optional, N
 import { Pool, type PoolClient } from 'pg';
 import { extname } from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
-import type { ChatMessage, ChatSnapshot, FileAttachment, ModelProvider, SendMessageInput, ToolExecuteInput, ToolResult, WriteApprovalRequest } from '@internship/ai-contracts';
+import type { AgentTaskDetail, ChatMessage, ChatSnapshot, FileAttachment, ModelProvider, SendMessageInput, ToolExecuteInput, ToolResult, WriteApprovalRequest } from '@internship/ai-contracts';
 import { AIChatSessionEntity } from '../domain/ai-chat-session.entity';
 import { defaultProvider, ModelError, ModelGateway, modelTimeout, type ModelTurn } from '../infrastructure/model-gateway';
+import { MemoryPreferenceService } from './memory-preference.service';
 type MessageRow={id:string;role:ChatMessage['role'];type:ChatMessage['type'];content:ChatMessage['content'];status:ChatMessage['status'];source:ChatMessage['source'];attachments:FileAttachment[];request_id:string|null;error_code:string|null;created_at:Date;reply_to:string|null;seq:string};
 const messagePublic=(r:MessageRow)=>({id:r.id,role:r.role,type:r.type,content:r.content,status:r.status,source:r.source,attachments:r.attachments,requestId:r.request_id||undefined,errorCode:r.error_code||undefined,createdAt:new Date(r.created_at).toISOString()}) as ChatMessage;
 const filePublic=(r:{id:string;name:string;mime:string;size:number;extracted_text:string|null;created_at:Date}):FileAttachment=>({id:r.id,name:r.name,mime:r.mime,size:r.size,contextReady:r.extracted_text!==null,createdAt:new Date(r.created_at).toISOString()});
@@ -14,7 +15,7 @@ const systemPrompt='你是Forma工作空间的中文对话助手。当前只提�
 @Injectable()
 export class ChatService implements OnModuleDestroy {
  private readonly pool=new Pool({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:3000});
- constructor(@Inject(ModelGateway) private readonly model:ModelGateway,@Optional() @Inject(AiCacheService) private readonly cache?:AiCacheService,@Optional() @Inject(AiScopeService) private readonly scopes:AiScopeService=new AiScopeService()){}
+ constructor(@Inject(ModelGateway) private readonly model:ModelGateway,@Optional() @Inject(AiCacheService) private readonly cache?:AiCacheService,@Optional() @Inject(AiScopeService) private readonly scopes:AiScopeService=new AiScopeService(),@Optional() @Inject(MemoryPreferenceService)private readonly memories?:MemoryPreferenceService){}
  async onModuleDestroy(){await this.pool.end();}
  private async owned(client:Pool|PoolClient,id:string,user:string,lock=false){
   const r=await client.query<AIChatSessionEntity>(`SELECT * FROM ai_chat_session WHERE id=$1 AND user_id=$2 AND tenant_id=$3 AND deleted_at IS NULL${lock?' FOR UPDATE':''}`,[id,user,this.scopes.forUser(user).tenantId]);
@@ -76,7 +77,7 @@ export class ChatService implements OnModuleDestroy {
  async runTool(user:string,id:string,input:ToolExecuteInput,execute:()=>Promise<ToolResult>){
   await this.recover(id,user);const c=await this.pool.connect();let assistantId='';
   const canonical=(value:unknown):string=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':value&&typeof value==='object'?'{'+Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>JSON.stringify(k)+':'+canonical(v)).join(',')+'}':JSON.stringify(value)??'null';
-  const fingerprint=createHash('sha256').update(canonical({name:input.name,parameters:input.parameters})).digest('hex');
+  const fingerprint=createHash('sha256').update(canonical({name:input.name,parameters:input.parameters,useMemory:input.useMemory!==false})).digest('hex');
   try{await c.query('BEGIN');const session=await this.owned(c,id,user,true);this.open(session);
    const existing=(await c.query<MessageRow>('SELECT * FROM ai_chat_messages WHERE session_id=$1 AND request_id=$2',[id,input.requestId])).rows[0];
    if(existing){if((existing.content as {toolRequestHash?:string}).toolRequestHash!==fingerprint)throw new ConflictException({code:'REQUEST_ID_CONFLICT',message:'请求编号已用于其他消息或查询'});await c.query('COMMIT');return this.get(user,id);}
@@ -111,6 +112,18 @@ export class ChatService implements OnModuleDestroy {
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   await this.cache?.clearSession(this.scopes.forUser(user),sessionId);return this.get(user,sessionId);
  }
+ async appendAgentTask(user:string,sessionId:string,requestId:string,command:string,task:AgentTaskDetail){
+  const client=await this.pool.connect();try{await client.query('BEGIN');const session=await this.owned(client,sessionId,user,true);this.open(session);
+   if((await client.query('SELECT 1 FROM ai_chat_messages WHERE session_id=$1 AND request_id=$2',[sessionId,requestId])).rowCount){await client.query('COMMIT');return this.get(user,sessionId);}
+   if(session.state!=='idle')throw new ConflictException({code:'CHAT_BUSY',message:'会话正在处理上一条消息，请稍候'});
+   if((await client.query('SELECT count(*)::int n FROM ai_chat_messages WHERE session_id=$1',[sessionId])).rows[0].n+2>100)throw new BadRequestException({code:'CHAT_LIMIT',message:'会话达到消息上限，请新建对话'});
+   const uid=randomUUID(),messageId=randomUUID(),markdown=`多步骤任务：**${task.title}**\n\n\`\`\`json\n${JSON.stringify(JSON.parse(command.replace(/^\/task\s+\S+\s+/s,'')),null,2)}\n\`\`\``;
+   await client.query("INSERT INTO ai_chat_messages(id,session_id,role,type,content,status,source,request_id) VALUES($1,$2,'user','text',$3::jsonb,'complete','user',$4)",[uid,sessionId,JSON.stringify({markdown}),requestId]);
+   await client.query("INSERT INTO ai_chat_messages(id,session_id,role,type,content,status,source,reply_to) VALUES($1,$2,'assistant','task',$3::jsonb,'complete','tool',$4)",[messageId,sessionId,JSON.stringify({taskId:task.taskId,task}),uid]);
+   await client.query("UPDATE ai_chat_session SET updated_at=now(),title=CASE WHEN title='新对话' THEN $2 ELSE title END WHERE id=$1",[sessionId,`任务 · ${task.title}`]);await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  await this.cache?.clearSession(this.scopes.forUser(user),sessionId);return this.get(user,sessionId);
+ }
  async retry(user:string,id:string,messageId:string){
   await this.recover(id,user);const c=await this.pool.connect();
   try{await c.query('BEGIN');const s=await this.owned(c,id,user,true);this.open(s);
@@ -137,11 +150,12 @@ export class ChatService implements OnModuleDestroy {
    }
    // Avoid beginning a truncated context with a dangling assistant response.
    while(history[0]?.role==='assistant')history.shift();
-   const turns:ModelTurn[]=[{role:'system',content:systemPrompt},...history];
+   const memoryPrompt=await this.memories?.prompt(this.scopes.forUser(user))||'';const turns:ModelTurn[]=[{role:'system',content:systemPrompt+memoryPrompt},...history];
    markdown=this.cache?(await this.cache.result(this.scopes.forUser(user),'conversation',history.at(-1)?.content||'',{provider:s.provider,model:s.model,turns},()=>this.model.complete(s.provider,s.model,turns))).data:await this.model.complete(s.provider,s.model,turns);
   }catch(error){status='error';code=error instanceof ModelError?error.code:'MODEL_UNAVAILABLE';markdown=error instanceof ModelError?error.message:'模型暂时不可用，你的消息已保存，请稍后重试。';}
   const c=await this.pool.connect();try{await c.query('BEGIN');await c.query("UPDATE ai_chat_messages SET content=$2::jsonb,status=$3,error_code=$4 WHERE id=$1 AND status='pending' AND EXISTS(SELECT 1 FROM ai_chat_session WHERE id=$5 AND active_message_id=$1)",[assistantId,JSON.stringify({markdown}),status,code,id]);await c.query("UPDATE ai_chat_session SET state='idle',active_message_id=NULL,generation_started_at=NULL,updated_at=now() WHERE id=$1 AND active_message_id=$2",[id,assistantId]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   if(this.cache){const scope=this.scopes.forUser(user);const current=await this.owned(this.pool,id,user);if(!current.closed_at){const revision=(await this.pool.query("SELECT coalesce(max(seq),0)::text||':'||count(*)::text AS revision FROM ai_chat_messages WHERE session_id=$1 AND status='complete'",[id])).rows[0].revision;await this.cache.session(scope,id,revision,async()=>(await this.pool.query<MessageRow>("SELECT * FROM ai_chat_messages WHERE session_id=$1 AND type='text' AND status='complete' AND source!='demo' ORDER BY seq DESC LIMIT 20",[id])).rows.reverse());}}
+  if(status==='complete')void this.memories?.extractFromSession(user,id).catch(()=>{});
  }
  private open(s:AIChatSessionEntity){if(s.closed_at)throw new ConflictException({code:'CHAT_CLOSED',message:'此会话已关闭，请先重新打开'});}
  async upload(user:string,id:string,file:Express.Multer.File|undefined){

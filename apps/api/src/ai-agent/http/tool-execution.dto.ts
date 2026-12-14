@@ -6,6 +6,7 @@ export class ExecuteToolDto {
  @ApiProperty({type:'object',additionalProperties:true}) @IsObject() parameters!:Record<string,unknown>;
  @ApiPropertyOptional({type:String,format:'uuid'}) @optional() @IsUUID('4') sessionId?:string;
  @ApiPropertyOptional({type:String,format:'uuid'}) @optional() @IsUUID('4') requestId?:string;
+ @ApiPropertyOptional({type:Boolean,default:true,description:'false表示本次查询不注入AI偏好'}) @optional() @IsBoolean() useMemory?:boolean;
 }
 export class MatchToolDto {
  @ApiProperty({type:String,enum:['QUERY_DATA','STATISTICS_ANALYSIS']}) @IsIn(['QUERY_DATA','STATISTICS_ANALYSIS']) intent!:'QUERY_DATA'|'STATISTICS_ANALYSIS';

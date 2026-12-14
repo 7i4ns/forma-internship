@@ -1,5 +1,5 @@
 import { api } from '../../../lib/api';
-import type { ChatSession, ChatSnapshot, FileAttachment, ModelProfile, ModelProvider, SendMessageInput, ToolDescriptor, ToolExecuteInput, ToolIntent, ToolResult, WriteApprovalDecisionResult, WriteApprovalDetail, WriteApprovalListItem } from '@internship/ai-contracts';
+import type { AgentTaskDetail, AgentTaskSummary, AgentTaskTemplate, ChatSession, ChatSnapshot, FileAttachment, MemoryPreferenceContent, MemoryPreferenceRecord, MemoryPreferences, MemoryType, ModelProfile, ModelProvider, SendMessageInput, ToolDescriptor, ToolExecuteInput, ToolIntent, ToolResult, WriteApprovalDecisionResult, WriteApprovalDetail, WriteApprovalListItem } from '@internship/ai-contracts';
 export const chatApi = {
  tools:()=>api<{items:ToolDescriptor[]}>('/ai-agent/tools'),
  matchTools:(intent:ToolIntent)=>api<{items:ToolDescriptor[]}>('/ai-agent/tools/match',{method:'POST',body:JSON.stringify({intent})}),
@@ -18,4 +18,14 @@ export const chatApi = {
  decideApproval:(approvalId:string,decision:'approved'|'rejected',reason?:string)=>api<WriteApprovalDecisionResult>(`/ai-agent/write-tools/approvals/${approvalId}/decision`,{method:'POST',body:JSON.stringify({decision,...(reason?{reason}:{})})}),
  approvals:(query:string)=>api<{items:WriteApprovalListItem[];total:number;page:number;limit:number}>(`/ai-agent/write-tools/approvals${query?'?'+query:''}`),
  approval:(approvalId:string)=>api<WriteApprovalDetail>(`/ai-agent/write-tools/approvals/${approvalId}`),
+ taskTemplates:()=>api<{items:{id:AgentTaskTemplate;title:string;intent:ToolIntent;permissions:string[];writeTool:string;requiredApprovals:number}[]}>('/ai-agent/tasks/templates'),
+ tasks:(query:string)=>api<{items:AgentTaskSummary[];total:number;page:number;limit:number}>(`/ai-agent/tasks${query?'?'+query:''}`),
+ task:(taskId:string)=>api<AgentTaskDetail>(`/ai-agent/tasks/${taskId}`),
+ startTask:(template:AgentTaskTemplate,parameters:Record<string,unknown>,sessionId?:string)=>api<AgentTaskDetail>('/ai-agent/tasks',{method:'POST',body:JSON.stringify({template,parameters,...(sessionId?{sessionId}:{})})}),
+ executeTaskCommand:(input:{command:string;sessionId:string;requestId:string})=>api<ChatSnapshot>('/ai-agent/tasks/command',{method:'POST',body:JSON.stringify(input)}),
+ memories:()=>api<MemoryPreferences>('/ai-agent/memories/preferences'),
+ createMemory:(memoryType:MemoryType,content:MemoryPreferenceContent)=>api<MemoryPreferenceRecord>('/ai-agent/memories/preferences',{method:'POST',body:JSON.stringify({memoryType,content})}),
+ updateMemory:(id:string,memoryType:MemoryType,content:MemoryPreferenceContent)=>api<MemoryPreferenceRecord>(`/ai-agent/memories/preferences/${id}`,{method:'PATCH',body:JSON.stringify({memoryType,content})}),
+ removeMemory:(id:string)=>api<{message:string}>(`/ai-agent/memories/preferences/${id}`,{method:'DELETE'}),
+ clearMemories:()=>api<{message:string;removed:number}>('/ai-agent/memories/preferences',{method:'DELETE'}),
 };
